@@ -381,7 +381,7 @@ class LayoutStudioPage(QWidget):
         self.select_image_btn = QPushButton("Select Image")
         self.capture_btn = QPushButton("Capture Screenshot")
         self.toggle_overlays_btn = QPushButton("Toggle Overlays (F4)")
-        self.cancel_action_btn = QPushButton("Cancel (Esc)")
+        self.cancel_action_btn = QPushButton("Cancel/Reset (Esc)")
         self.discard_btn = QPushButton("Discard Changes (F8)")
         self.discard_btn.setToolTip("Revert the canvas to the last saved state")
 
