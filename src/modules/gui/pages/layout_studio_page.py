@@ -97,7 +97,8 @@ STATIC_HELP = (
     "<span style='color: palette(highlight);'>F4</span> Overlays | "
     "<span style='color: palette(highlight);'>[</span> Bind Sprint | "
     "<span style='color: palette(highlight);'>]</span> Bind Mousewheel | "
-    "<span style='color: palette(highlight);'>Arrows</span> Nudge"
+    "<span style='color: palette(highlight);'>Arrows</span> Nudge | "
+    "<span style='color: palette(highlight);'>F10</span> Desktop View"
 )
 
 _DIRTY_BADGE = " *"
@@ -398,6 +399,7 @@ class LayoutStudioPage(QWidget):
         self.save_btn = QPushButton("Save (Ctrl+S/F12)")
         self.save_btn.setStyleSheet("font-weight: bold; color: palette(highlight);")
         self.save_as_btn = QPushButton("Save As Copy… (Ctrl+Shift+S)")
+        self.save_as_btn.setStyleSheet("font-weight: bold; color: palette(highlight);")
 
         tools_row_2.addWidget(self.add_circle_btn)
         tools_row_2.addWidget(self.add_rect_btn)
@@ -408,7 +410,7 @@ class LayoutStudioPage(QWidget):
 
         # Toolbar Row 3: Desktop View Toggle
         tools_row_3 = QHBoxLayout()
-        self.desktop_view_btn = QPushButton("Desktop View")
+        self.desktop_view_btn = QPushButton("Desktop View (F10)")
         self.desktop_view_btn.setCheckable(True)
         self.desktop_view_btn.setToolTip(
             "Show the desktop screenshot behind the overlays to check overlap "
@@ -633,6 +635,9 @@ class LayoutStudioPage(QWidget):
         self.plotter_widget.dirty_changed.connect(self._on_dirty_changed)
         self.plotter_widget.save_requested.connect(self._save)
         self.plotter_widget.discard_requested.connect(self._on_discard_requested)
+        self.plotter_widget.desktop_view_toggle_requested.connect(
+            self._on_desktop_view_toggle_requested
+        )
 
         # Inspector controls
         self.top_bezel_spin.valueChanged.connect(
@@ -1564,6 +1569,9 @@ class LayoutStudioPage(QWidget):
         except Exception as exc:
             logger.exception("Screenshot capture failed")
             QMessageBox.critical(self, "Capture Failed", str(exc))
+
+    def _on_desktop_view_toggle_requested(self) -> None:
+        self.desktop_view_btn.toggle()
 
     def _on_desktop_view_toggled(self, checked: bool) -> None:
         if not self.plotter_widget.set_desktop_view(checked):

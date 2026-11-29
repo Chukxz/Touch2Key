@@ -1242,6 +1242,7 @@ class LayoutsPlotterWidget(QWidget):
     dirty_changed = Signal(bool)
     save_requested = Signal()
     discard_requested = Signal()
+    desktop_view_toggle_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None, standalone: bool = False):
         super().__init__(parent)
@@ -2450,6 +2451,8 @@ class LayoutsPlotterWidget(QWidget):
                 self.discard_requested.emit()
             elif key == "f9":
                 self._print_data()
+            elif key == "f10":
+                self.desktop_view_toggle_requested.emit()   
             elif key == "f12":
                 self.save_requested.emit()
             elif key == "delete":
