@@ -10,6 +10,8 @@ tuning, global keybinding configuration, and typematic configuration/reset routi
 from __future__ import annotations
 
 import argparse
+import shutil
+import time
 from pathlib import Path
 from typing import Optional, Any
 
@@ -17,7 +19,11 @@ from PIL import Image
 
 from modules import AppLogManager
 from modules.core.pipeline import PipelineConfig
-from modules.database import reset_layout_zones_to_app_settings, store
+from modules.database import (
+    delete_unreferenced_desktop_image,
+    reset_layout_zones_to_app_settings,
+    store,
+)
 from modules.database.config_io import (
     export_bundle,
     export_layout_json,
@@ -181,6 +187,16 @@ def _normalize_excluded_keys(raw_csv: str, current_csv: Optional[str] = None) ->
     return _normalize_key_seq(raw_csv, current_csv, allow_presets=True)
 
 
+def _has_valid_hud_image(layout) -> bool:
+    """True when `layout` has an existing HUD background image on disk."""
+    if not layout or not layout.image_path:
+        return False
+    img_path = Path(layout.image_path)
+    if not img_path.is_absolute():
+        img_path = IMAGES_FOLDER / img_path
+    return img_path.is_file()
+
+
 # ---------------------------------------------------------------------------
 # Profile Inspection & Management
 # ---------------------------------------------------------------------------
@@ -238,6 +254,102 @@ def set_profile_image(layout_id: int, image_path_input: str | Path) -> bool:
         f"Updated profile '{updated.name}' background image to: {path.name} "
         f"({updated.width}x{updated.height}; existing DPI {updated.dpi} retained)."
     )
+    return True
+
+
+def set_profile_desktop_image(
+    layout_id: int, desktop_image_path_input: str | Path
+) -> bool:
+    """Sets (or clears via 'clear'/'none') the desktop preview background image without altering canvas dimensions."""
+    if str(desktop_image_path_input).strip().lower() in ("clear", "none"):
+        return clear_profile_desktop_image(layout_id)
+
+    target = store.layouts.get(layout_id)
+    if not target:
+        print(f"Error: Layout ID {layout_id} not found.")
+        return False
+
+    if not _has_valid_hud_image(target):
+        print(
+            f"Error: Profile '{target.name}' (ID: {layout_id}) must have a valid "
+            "HUD background image before setting a desktop background image."
+        )
+        return False
+
+    path = Path(desktop_image_path_input)
+    if not path.exists():
+        alt_path = IMAGES_FOLDER / desktop_image_path_input
+        if alt_path.exists():
+            path = alt_path
+        else:
+            print(
+                f"Error: Desktop image file '{desktop_image_path_input}' not found "
+                f"(checked direct path and {IMAGES_FOLDER})."
+            )
+            return False
+
+    resolved_path = path.resolve()
+    old_desktop = target.desktop_image_path
+    dest: Optional[Path] = None
+
+    try:
+        with Image.open(resolved_path) as image:
+            width, height = image.size
+            if width <= 0 or height <= 0:
+                raise ValueError("Image has invalid dimensions.")
+
+        IMAGES_FOLDER.mkdir(parents=True, exist_ok=True)
+        dest = (
+            IMAGES_FOLDER
+            / f"desktop_{layout_id}_{time.time_ns()}{resolved_path.suffix.lower()}"
+        )
+        shutil.copyfile(resolved_path, dest)
+
+        updated = store.layouts.update(
+            layout_id,
+            desktop_image_path=dest.name,
+        )
+        delete_unreferenced_desktop_image(old_desktop)
+    except Exception as exc:
+        if dest is not None:
+            try:
+                dest.unlink(missing_ok=True)
+            except OSError:
+                pass
+        print(
+            f"Error: Could not apply desktop image '{path.name}' to profile '{target.name}': {exc}"
+        )
+        return False
+
+    print(
+        f"Updated profile '{updated.name}' desktop image to: {dest.name} "
+        f"({width}x{height}; stretched to {updated.width}x{updated.height} in Desktop View)."
+    )
+    return True
+
+
+def clear_profile_desktop_image(layout_id: int) -> bool:
+    """Clears the desktop preview background image for a layout."""
+    target = store.layouts.get(layout_id)
+    if not target:
+        print(f"Error: Layout ID {layout_id} not found.")
+        return False
+
+    if not target.desktop_image_path:
+        print(f"Profile '{target.name}' (ID: {layout_id}) has no desktop image set.")
+        return True
+
+    old_desktop = target.desktop_image_path
+    try:
+        updated = store.layouts.update(layout_id, desktop_image_path=None)
+        delete_unreferenced_desktop_image(old_desktop)
+    except Exception as exc:
+        print(
+            f"Error: Could not clear desktop image for profile '{target.name}': {exc}"
+        )
+        return False
+
+    print(f"Cleared desktop image for profile '{updated.name}' (ID: {layout_id}).")
     return True
 
 
@@ -416,7 +528,12 @@ def list_profiles(search_query: str = "") -> None:
     print(f"\n--- Available Profiles (Sort: {sort_mode}{header_filter}) ---")
     for l in layouts:
         active_flag = " [* ACTIVE]" if l.id == active_id else ""
-        img_flag = f" (Img: {Path(l.image_path).name})" if l.image_path else ""
+        img_parts = []
+        if l.image_path:
+            img_parts.append(f"Img: {Path(l.image_path).name}")
+        if l.desktop_image_path:
+            img_parts.append(f"Desktop: {Path(l.desktop_image_path).name}")
+        img_flag = f" ({', '.join(img_parts)})" if img_parts else ""
         mod_ts = (l.updated_at or l.created_at or "")[:16].replace("T", " ")
         mod_flag = f" [Modified: {mod_ts}]" if mod_ts else ""
         print(
@@ -570,6 +687,7 @@ def show_directional_keys(layout_id: int) -> None:
     layout = store.layouts.get(layout_id)
     if not layout:
         print(f"Error: Layout ID {layout_id} not found.")
+        return
 
     directional_scancodes = store.zones.get_mouse_wheel_directional_scancodes(layout)
     norm_keys = [
@@ -799,6 +917,7 @@ def delete_profile(layout_id: int) -> bool:
         print(f"Error: Layout ID {layout_id} does not exist.")
         return False
 
+    delete_unreferenced_desktop_image(target.desktop_image_path)
     print(f"Layout '{target.name}' (ID: {layout_id}) and all mapped zones deleted.")
     return True
 
@@ -1075,6 +1194,8 @@ def interactive_menu() -> None:
         print("  [so]   Set Profile Sort Order")
         print("  [fl]   Filter Profiles by Name")
         print("  [si]   Set Profile Background Image")
+        print("  [sdi]  Set Profile Desktop Background Image")
+        print("  [cdi]  Clear Profile Desktop Background Image")
         print("  [lk]   List Supported Keys")
         print("  [ik]   View / Configure Directional Keys")
         print(
@@ -1172,6 +1293,29 @@ def interactive_menu() -> None:
 
             if target_id is not None and img_path:
                 set_profile_image(target_id, img_path)
+
+        if choice == "sdi":
+            raw_id = input("Enter Layout ID (Leave blank for active): ").strip()
+            img_path = (
+                input(
+                    f"Enter desktop image filename or path, or 'clear' [Search dir: {IMAGES_FOLDER}]: "
+                )
+                .strip()
+                .strip('"')
+            )
+            target_id = get_target_id(raw_id)
+
+            if target_id is not None and img_path:
+                set_profile_desktop_image(target_id, img_path)
+
+        if choice == "cdi":
+            raw_id = input(
+                "Enter Layout ID to clear desktop image (Leave blank for active): "
+            ).strip()
+            target_id = get_target_id(raw_id)
+
+            if target_id is not None:
+                clear_profile_desktop_image(target_id)
 
         if choice == "lk":
             list_supported_keys()
@@ -1538,6 +1682,20 @@ def run() -> None:
         nargs=2,
         metavar=("LAYOUT_ID", "IMAGE_PATH"),
         help="Set background image path for a specific layout by its ID",
+    )
+    parser.add_argument(
+        "--set-desktop-image",
+        nargs=2,
+        metavar=("LAYOUT_ID", "DESKTOP_IMAGE_PATH"),
+        help="Set desktop background image path for a layout (or pass 'clear'/'none' to unset)",
+    )
+    parser.add_argument(
+        "--clear-desktop-image",
+        type=int,
+        nargs="?",
+        const=-1,
+        metavar="LAYOUT_ID",
+        help="Clear desktop background image for a layout (defaults to active layout)",
     )
 
     # Input Controls & Global Keybindings CLI flags
@@ -2014,6 +2172,23 @@ def run() -> None:
         if args.set_image is not None:
             has_args = True
             set_profile_image(int(args.set_image[0]), args.set_image[1])
+
+        if args.set_desktop_image is not None:
+            has_args = True
+            set_profile_desktop_image(
+                int(args.set_desktop_image[0]), args.set_desktop_image[1]
+            )
+
+        if args.clear_desktop_image is not None:
+            has_args = True
+            target_id = args.clear_desktop_image
+            if target_id == -1:
+                active = store.get_active_layout()
+                target_id = active.id if active else None
+            if target_id is not None:
+                clear_profile_desktop_image(target_id)
+            else:
+                print("Error: No layout specified or active.")
 
         if args.set_active is not None:
             has_args = True

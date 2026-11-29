@@ -10,6 +10,7 @@ import logging
 import math
 import sqlite3
 from dataclasses import dataclass, field, fields as dataclass_fields
+from pathlib import Path
 from typing import Any, Optional, TYPE_CHECKING
 
 from modules.utils import (
@@ -19,6 +20,7 @@ from modules.utils import (
     BOTTOM_BEZEL_NAME,
     CIRCLE,
     EXCLUDED_KEYS,
+    IMAGES_FOLDER,
     InvalidFieldError,
     MAX_BEZEL_DP,
     MAX_PRIORITY,
@@ -56,6 +58,43 @@ def _close(a: Optional[float], b: Optional[float], tol: float = 1e-6) -> bool:
     if a is None or b is None:
         return a is None and b is None
     return math.isclose(float(a), float(b), abs_tol=tol)
+
+
+def delete_unreferenced_desktop_image(name: Optional[str]) -> None:
+    """Deletes a managed desktop_* copy in IMAGES_FOLDER if no layout still references it."""
+    if not name:
+        return
+
+    conn = connection_manager.get_connection()
+    in_use = conn.execute(
+        "SELECT 1 FROM layouts WHERE desktop_image_path = ? LIMIT 1;",
+        (name,),
+    ).fetchone()
+    if in_use is not None:
+        return
+
+    if not IMAGES_FOLDER.exists():
+        return
+
+    images_dir = IMAGES_FOLDER.resolve()
+    path = Path(name)
+    if not path.is_absolute():
+        path = images_dir / path
+
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return
+
+    if resolved.parent != images_dir or not resolved.name.startswith("desktop_"):
+        return
+
+    try:
+        resolved.unlink(missing_ok=True)
+    except OSError:
+        logger.debug(
+            "Could not delete unreferenced desktop image %s", resolved, exc_info=True
+        )
 
 
 # NATIVE Repository DEFAULT TEMPLATE
@@ -133,6 +172,7 @@ class Layout:
     mouse_wheel_radius: float
     sprint_distance: float
     image_path: Optional[str]
+    desktop_image_path: Optional[str]
     created_at: str
     updated_at: str
 
@@ -278,6 +318,10 @@ class AppSettingsRepository:
         conn = connection_manager.get_connection()
 
         with conn:
+            desktop_rows = conn.execute(
+                "SELECT desktop_image_path FROM layouts WHERE desktop_image_path IS NOT NULL;"
+            ).fetchall()
+
             conn.execute("DELETE FROM layout_zones;")
             conn.execute("DELETE FROM layouts;")
             conn.execute("DELETE FROM app_settings WHERE id = 1;")
@@ -297,6 +341,14 @@ class AppSettingsRepository:
                 (EXCLUDED_KEYS,),
             )
 
+        for row in desktop_rows:
+            delete_unreferenced_desktop_image(row["desktop_image_path"])
+
+        if IMAGES_FOLDER.exists():
+            for entry in IMAGES_FOLDER.resolve().glob("desktop_*"):
+                if entry.is_file():
+                    delete_unreferenced_desktop_image(entry.name)
+
 
 class LayoutsRepository:
     ALLOWED_FIELDS = {
@@ -307,6 +359,7 @@ class LayoutsRepository:
         "mouse_wheel_radius",
         "sprint_distance",
         "image_path",
+        "desktop_image_path",
     }
     _REQUIRED_ON_CREATE = {"name", "width", "height", "dpi"}
 
@@ -350,6 +403,7 @@ class LayoutsRepository:
         fields.setdefault("mouse_wheel_radius", 50.0)
         fields.setdefault("sprint_distance", 10.0)
         fields.setdefault("image_path", None)
+        fields.setdefault("desktop_image_path", None)
         columns = ", ".join(fields)
         placeholders = ", ".join(f":{key}" for key in fields)
         cursor = conn.execute(
@@ -593,6 +647,7 @@ class LayoutsRepository:
                         "mouse_wheel_radius": row["mouse_wheel_radius"],
                         "sprint_distance": row["sprint_distance"],
                         "image_path": row["image_path"],
+                        "desktop_image_path": row["desktop_image_path"],
                     },
                 )
                 conn.execute(

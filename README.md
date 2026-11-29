@@ -183,7 +183,7 @@ In **GUI mode** the arrow keys belong to Qt. Change the same values on the **Set
 
 * **Multiprocess by design:** dedicated worker processes and helper threads, with heartbeat monitors and live status logging.
 
-* **Layout Editor (GUI):** PySide6/Matplotlib canvas for placing zones, adjusting priorities (`P`/`O` keys or the inspector), resizing, and saving to SQLite.
+* **Layout Editor (GUI):** PySide6/Matplotlib canvas for placing zones, adjusting priorities (`P`/`O` keys or the inspector), resizing, and saving to SQLite. A **Desktop View** toggle swaps the device screenshot for an optional desktop screenshot of your game window (stretched to the layout canvas, the same scaling the engine applies) so you can check where overlays overlap the PC game UI. Without a desktop image it shows a blank canvas with help text.
 
 * **Live Input Visualizer (`touch2key-visualizer`):** loads your active layout, highlights hitboxes as you trigger them (dynamically scaling and offsetting to the active target window when the engine is running, or fullscreen when standalone), and respects your configured toggle hotkeys, so you can test mappings outside a game (also has its own hotkeys that are displayed in an overlaid diagnostics text).
 
@@ -227,6 +227,7 @@ See [Contributing](#-contributing) for how to regenerate the diagram.
 * **Capture:** bind the **Sprint** key and set performance limits (**ADB Rate Cap** and **PPS Alert Threshold**).
 * **SQLite is the single source of truth** (`touch2key.db`): layout zones, priorities, hitboxes, and runtime defaults (bezels, gestures, typematic rules), with foreign-key cascade protection.
 * **Import/Export bundles:** TOML and JSON are used only to import, export, and share configurations or legacy layouts, never for active runtime state.
+* **Desktop image:** the optional desktop screenshot is a local file copied into `data/images/` and referenced per layout. It is not included in JSON/TOML bundles.
 
 ## 📡 Connectivity & Device Management
 

@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS layouts (
     mouse_wheel_radius REAL NOT NULL DEFAULT 50.0,
     sprint_distance REAL NOT NULL DEFAULT 10.0,
     image_path TEXT,
+    desktop_image_path TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

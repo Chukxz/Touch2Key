@@ -5,10 +5,13 @@ HUD Layout Editor hosting the visual Plotter canvas, Profile Management, and SQL
 from __future__ import annotations
 
 import logging
+import shutil
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
+from PIL import Image
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -28,17 +31,21 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QSplitter,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
-    QScrollArea,
-    QToolButton,
 )
 
 from modules.core.pipeline import PipelineConfig
-from modules.database import reset_layout_zones_to_app_settings, store
+from modules.database import (
+    delete_unreferenced_desktop_image,
+    reset_layout_zones_to_app_settings,
+    store,
+)
 from modules.database.config_io import (
     export_bundle,
     export_layout_json,
@@ -57,13 +64,13 @@ from modules.utils import (
     HYSTERESIS_MIN,
     IMAGES_FOLDER,
     JSONS_FOLDER,
-    MIN_BEZEL_DP,
     MAX_BEZEL_DP,
     MAX_PRIORITY,
+    MIN_BEZEL_DP,
     MIN_PRIORITY,
+    MOUSE_WHEEL_SIMULATOR_CODE,
     PROFILES_FOLDER,
     RECTANGLE,
-    MOUSE_WHEEL_SIMULATOR_CODE,
     SENSITIVITY_MAX,
     SENSITIVITY_MIN,
     SPRINT_DISTANCE_CODE,
@@ -399,6 +406,22 @@ class LayoutStudioPage(QWidget):
         tools_row_2.addStretch()
         canvas_layout.addLayout(tools_row_2)
 
+        # Toolbar Row 3: Desktop View Toggle
+        tools_row_3 = QHBoxLayout()
+        self.desktop_view_btn = QPushButton("Desktop View")
+        self.desktop_view_btn.setCheckable(True)
+        self.desktop_view_btn.setToolTip(
+            "Show the desktop screenshot behind the overlays to check overlap "
+            "with the PC game UI"
+        )
+        self.desktop_image_btn = QPushButton("Desktop Image…")
+        self.desktop_clear_btn = QPushButton("Remove Desktop Image")
+        tools_row_3.addWidget(self.desktop_view_btn)
+        tools_row_3.addWidget(self.desktop_image_btn)
+        tools_row_3.addWidget(self.desktop_clear_btn)
+        tools_row_3.addStretch()
+        canvas_layout.addLayout(tools_row_3)
+
         self.plotter_widget = LayoutsPlotterWidget(self, standalone=self.standalone)
         canvas_layout.addWidget(self.plotter_widget, stretch=1)
 
@@ -598,6 +621,9 @@ class LayoutStudioPage(QWidget):
         self.discard_btn.clicked.connect(self._on_discard_requested)
         self.save_btn.clicked.connect(self._save)
         self.save_as_btn.clicked.connect(self._save_as_copy)
+        self.desktop_view_btn.toggled.connect(self._on_desktop_view_toggled)
+        self.desktop_image_btn.clicked.connect(self._select_desktop_image)
+        self.desktop_clear_btn.clicked.connect(self._clear_desktop_image)
 
         # Plotter canvas bridge
         self.plotter_widget.layout_saved.connect(self._on_layout_saved)
@@ -715,6 +741,11 @@ class LayoutStudioPage(QWidget):
         self.capture_btn.setEnabled(has_active)
         self.save_btn.setEnabled(self.plotter_widget.is_dirty and not fatal)
         self.discard_btn.setEnabled(self.plotter_widget.is_dirty and not fatal)
+
+        loaded = self.plotter_widget.active_layout
+        self.desktop_view_btn.setEnabled(not fatal)
+        self.desktop_image_btn.setEnabled(not fatal and loaded is not None)
+        self.desktop_clear_btn.setEnabled(bool(loaded and loaded.desktop_image_path))
 
     def _confirm_unsaved(
         self, action: str, discard_text: str = "Discard Changes"
@@ -983,11 +1014,17 @@ class LayoutStudioPage(QWidget):
                 created_str = _format_timestamp(layout.created_at)
                 updated_str = _format_timestamp(layout.updated_at)
                 img_info = Path(layout.image_path).name if layout.image_path else "None"
+                desktop_info = (
+                    Path(layout.desktop_image_path).name
+                    if layout.desktop_image_path
+                    else "None"
+                )
                 item.setToolTip(
                     f"<b>{layout.name}</b><br>"
                     f"Canvas: {layout.width}x{layout.height} ({layout.dpi} DPI)<br>"
                     f"Mapped Zones: {zone_count}<br>"
                     f"Image path: {img_info}<br>"
+                    f"Desktop image: {desktop_info}<br>"
                     f"<b>Modified:</b> {updated_str} ({rel_time})<br>"
                     f"<b>Created:</b> {created_str}"
                 )
@@ -1046,10 +1083,15 @@ class LayoutStudioPage(QWidget):
 
             zone_count = store.zones.count_by_layout().get(layout.id, 0)
             img_info = Path(layout.image_path).name if layout.image_path else "None"
+            desktop_part = (
+                f" | Desktop: {Path(layout.desktop_image_path).name}"
+                if layout.desktop_image_path
+                else ""
+            )
 
             self.details_label.setText(
                 f"Canvas: {layout.width} x {layout.height} @ {layout.dpi} DPI\n"
-                f"Zones: {zone_count} | Image: {img_info}"
+                f"Zones: {zone_count} | Image: {img_info}{desktop_part}"
             )
         except Exception:
             logger.exception("Failed to fetch details for layout ID %s", layout_id)
@@ -1257,8 +1299,13 @@ class LayoutStudioPage(QWidget):
             active_layout = store.get_active_layout()
             is_active = bool(active_layout and active_layout.id == layout_id)
 
+            doomed = store.layouts.get(layout_id)
+            old_desktop = doomed.desktop_image_path if doomed else None
+
             if not store.layouts.delete_profile(layout_id):
                 return
+
+            delete_unreferenced_desktop_image(old_desktop)
 
             if is_active:
                 self._reload_plotter()
@@ -1440,7 +1487,7 @@ class LayoutStudioPage(QWidget):
             QMessageBox.warning(
                 self,
                 "No Active Layout",
-                "Please select or create an active layout before setting an image.",
+                "Please select or create an active layout in the profiles sidebar before setting an image.",
             )
             return
 
@@ -1492,7 +1539,7 @@ class LayoutStudioPage(QWidget):
             QMessageBox.warning(
                 self,
                 "No Active Layout",
-                "Please select or create an active layout before capturing a screenshot.",
+                "Please select or create an active layout in the profiles sidebar before capturing a screenshot.",
             )
             return
 
@@ -1517,6 +1564,68 @@ class LayoutStudioPage(QWidget):
         except Exception as exc:
             logger.exception("Screenshot capture failed")
             QMessageBox.critical(self, "Capture Failed", str(exc))
+
+    def _on_desktop_view_toggled(self, checked: bool) -> None:
+        if not self.plotter_widget.set_desktop_view(checked):
+            self.desktop_view_btn.blockSignals(True)
+            self.desktop_view_btn.setChecked(not checked)
+            self.desktop_view_btn.blockSignals(False)
+
+    def _select_desktop_image(self) -> None:
+        layout = self.plotter_widget.active_layout
+        if self.plotter_widget.is_fatal_state or layout is None:
+            return
+
+        IMAGES_FOLDER.mkdir(parents=True, exist_ok=True)
+        path_str, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Desktop Image (game window screenshot)",
+            str(IMAGES_FOLDER),
+            "Images (*.png *.jpg *.jpeg *.bmp *.webp);;All files (*.*)",
+        )
+        if not path_str:
+            return
+
+        src = Path(path_str)
+        dest: Optional[Path] = None
+        try:
+            with Image.open(src) as im:
+                im.load()  # reject corrupt files before touching the DB
+            dest = (
+                IMAGES_FOLDER
+                / f"desktop_{layout.id}_{time.time_ns()}{src.suffix.lower()}"
+            )
+            shutil.copyfile(src, dest)
+            old = layout.desktop_image_path
+            store.layouts.update(layout.id, desktop_image_path=dest.name)
+        except Exception as exc:
+            if dest is not None:
+                try:
+                    dest.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            logger.exception("Failed to set desktop image")
+            QMessageBox.warning(
+                self, "Image Error", f"Could not use '{src.name}':\n{exc}"
+            )
+            return
+
+        self._after_desktop_image_change(old)
+        self.desktop_view_btn.setChecked(True)
+
+    def _clear_desktop_image(self) -> None:
+        layout = self.plotter_widget.active_layout
+        if layout is None or not layout.desktop_image_path:
+            return
+        old = layout.desktop_image_path
+        store.layouts.update(layout.id, desktop_image_path=None)
+        self._after_desktop_image_change(old)
+
+    def _after_desktop_image_change(self, old_name: Optional[str]) -> None:
+        delete_unreferenced_desktop_image(old_name)
+        self.plotter_widget.refresh_desktop_image()
+        self.load_profiles()
+        self._update_enabled_state()
 
     # ------------------------------------------------------------------
     # Inspector

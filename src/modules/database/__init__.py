@@ -26,6 +26,7 @@ from .repositories import (
     LayoutsRepository,
     LayoutZone,
     LayoutZonesRepository,
+    delete_unreferenced_desktop_image,
 )
 
 __all__ = [
@@ -39,6 +40,7 @@ __all__ = [
     "LayoutsRepository",
     "LayoutZonesRepository",
     "InvalidFieldError",
+    "delete_unreferenced_desktop_image",
     "reset_layout_zones_to_app_settings",
 ]
 

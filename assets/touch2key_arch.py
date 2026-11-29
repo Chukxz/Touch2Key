@@ -318,6 +318,10 @@ def build_architecture_digraph(
                             "Select Image / Capture Screenshot (_apply_image -&gt; get_image_params), Toggle Overlays (F4), Add Circle (F6), Add Rect (F7), Cancel (Esc), Save (Ctrl+S / Ctrl+Shift+S)",
                         ),
                         (
+                            "Desktop View",
+                            "Toolbar row 3: Desktop View (checkable, view-only, never marks dirty) | Desktop Image… (QFileDialog -&gt; PIL-validated copy to IMAGES_FOLDER as desktop_&lt;id&gt;_&lt;ts&gt;.ext) | Remove Desktop Image",
+                        ),
+                        (
                             "Right Inspector (Stack)",
                             "Page 0: Top/Bottom Bezel SpinBoxes (MIN..MAX_BEZEL_DP) + Reset All Zones | Page 1: Zone Priority, Ignore AppSettings, Sens X/Y, Deadzone, Hysteresis, Pointer",
                         ),
@@ -338,6 +342,10 @@ def build_architecture_digraph(
                         (
                             "PlotterState FSM",
                             "IDLE | COLLECTING (3-pt Circle circumcenter / 4-pt Rect bbox) | WAITING_FOR_KEY | WAITING_FOR_WHEEL_INDICATOR | DELETING | CONFIRM_DELETE_ALL",
+                        ),
+                        (
+                            "Background Layer",
+                            "_apply_background(): device image, or desktop image stretched via imshow(extent=(-0.5, w-0.5, h-0.5, -0.5)), matching the engine's zone / layout size * window size scaling | blank canvas + help text if missing | soft warning if aspect ratios differ &gt; 5%",
                         ),
                         (
                             "Blit Drag Architecture",
@@ -450,7 +458,7 @@ def build_architecture_digraph(
     if cluster_layer4_data_diagraph is not None:
         with cluster_layer4_data_diagraph as c:
             c.attr(
-                label="<<B>LAYER 4: SQLITE SINGLE SOURCE OF TRUTH, CONFIG I/O &amp; TELEMETRY SNAPSHOT (modules.database.* &amp; modules.runtime_info)</B>>",
+                label="<<B>LAYER 4: SQLITE SINGLE SOURCE OF TRUTH, CONFIG I/O &amp; TELEMETRY SNAPSHOT (modules.database.* &amp; modules.scripts.runtime_info)</B>>",
                 style="rounded,filled",
                 fillcolor="#ffedd5",
                 color="#fb923c",
@@ -467,7 +475,7 @@ def build_architecture_digraph(
                         ),
                         (
                             "LayoutsRepository",
-                            "Layout rows (width, height, dpi, mouse_wheel_radius, sprint_distance, image_path); apply_image_params() atomically rescales all non-bezel zones on resolution change",
+                            "Layout rows (width, height, dpi, mouse_wheel_radius, sprint_distance, image_path, desktop_image_path); apply_image_params() atomically rescales all non-bezel zones on resolution change",
                         ),
                         (
                             "ZonesRepository",
@@ -499,11 +507,11 @@ def build_architecture_digraph(
                 "RuntimeSnapshot",
                 _card(
                     "4C. Runtime Telemetry Snapshot &amp; CLI Stats",
-                    "modules/runtime_info.py | touch2key-stats (stats.py)",
+                    "modules/scripts/runtime_info.py| touch2key-stats (modules/scripts/stats.py)",
                     [
                         (
                             "Snapshot Payload",
-                            "JSON file (.touch2key_runtime): pid, updated_at, rate_hz, rate_status, rate_cap_hz, pps_threshold, menu_mode, downs/moves/ups/all, respawns, workers, window_info, screen_x/screen_y/screen_width/screen_height (the Windows screen rectangle is the virtual desktop and may start at a negative origin), window_lost",
+                            "JSON file (data/engine_runtime.json; the visualizer writes data/visualizer_runtime.json): pid, updated_at, rate_hz, rate_status, rate_cap_hz, pps_threshold, menu_mode, downs/moves/ups/all, respawns, workers, window_info, screen_x/screen_y/screen_width/screen_height (the Windows screen rectangle is the virtual desktop and may start at a negative origin), window_lost",
                         ),
                         (
                             "Consumers",
@@ -1069,7 +1077,7 @@ def build_architecture_digraph(
     dot.edge(
         "ReloadTx",
         "RuntimeSnapshot",
-        label=" Publishes .touch2key_runtime (1Hz)",
+        label=" Publishes engine_runtime.json (1Hz)",
         style="dashed",
         color="#9a3412",
     )

@@ -96,6 +96,11 @@ RECT_MODE_CURSORS = {
     "bottom": CURSOR_VER,
 }
 
+DESKTOP_HELP = (
+    "No desktop image set.\nUse 'Desktop Image…' to choose a screenshot "
+    "of the game window (client area)."
+)
+
 
 def _radial_cursor(dx: float, dy: float) -> Qt.CursorShape:
     """Resize cursor for a point on a circle's rim. `dx`/`dy` are the pointer's offset from the centre in display pixels (y up, as matplotlib reports them)."""
@@ -663,8 +668,8 @@ class _DraggableCircle(_DraggableShape):
             plotter.saved_mouse_wheel
             and current_shape["scancode"] == MOUSE_WHEEL_SIMULATOR_CODE
         ):
-            new_r = min(
-                new_r,
+            max_r = max(
+                DEFAULT_MIN_CIRCLE_R,
                 int(
                     round(
                         DEFAULT_SPEC_MAX_RATIO
@@ -672,6 +677,7 @@ class _DraggableCircle(_DraggableShape):
                     )
                 ),
             )
+            new_r = min(new_r, max_r)
 
             if plotter.saved_sprint_distance:
                 if plotter.sprint_distance > DEFAULT_MIN_CIRCLE_R:
@@ -750,7 +756,7 @@ class _DraggableRectangle(_DraggableShape):
             return CURSOR_ARROW
 
         mode = self._get_corner_under_mouse(event) or self._get_edge_under_mouse(event)
-        if mode == None:
+        if mode is None:
             return CURSOR_SIZEALL
         if mode == "drag":
             return CURSOR_DRAGGING if pressed else CURSOR_DRAG
@@ -1249,6 +1255,12 @@ class LayoutsPlotterWidget(QWidget):
         self.bottom_bezel_dp: int = BEZEL_DP_THICKNESS
         self._dirty = False
         self.show_overlays = True
+        self.desktop_view = False
+        self._device_img: Optional[Image.Image] = None
+        self._desktop_img: Optional[Image.Image] = None
+        self._desktop_msg = DESKTOP_HELP
+        self._bg_artist = None
+        self._bg_hint = None
 
         self.fig = Figure()
         self.fig.subplots_adjust(left=0, right=1, top=1, bottom=0)
@@ -1463,7 +1475,7 @@ class LayoutsPlotterWidget(QWidget):
 
         if not self.active_layout:
             return self._render_empty_state(
-                "No active layout set. Please select or create a layout first."
+                "No active layout set. Please select or create a layout in the profiles sidebar first."
             )
 
         if not self.active_layout.image_path:
@@ -1509,9 +1521,10 @@ class LayoutsPlotterWidget(QWidget):
         self._init_crosshairs()
 
         self._update_image_params(*image_params)
-        self.ax.imshow(img, aspect="equal")
-        self.ax.set_xlim(-0.5, img.width - 0.5)
-        self.ax.set_ylim(img.height - 0.5, -0.5)
+        self._device_img = img
+        self._bg_artist = self._bg_hint = None  # ax.clear() already dropped them
+        self._load_desktop_image()
+        self._apply_background()
 
         self._load_active_layout_zones()
         self._render_bezels_notch()
@@ -1521,7 +1534,7 @@ class LayoutsPlotterWidget(QWidget):
 
         self._set_dirty(False)
         self.zone_selected.emit(-1)
-        self.update_title(f"OVERLAYS: {'VISIBLE' if self.show_overlays else 'HIDDEN'}")
+        self.update_title(self._background_status(), True)
         self.canvas.draw_idle()
 
         return True
@@ -1826,6 +1839,105 @@ class LayoutsPlotterWidget(QWidget):
             self.sprint_distance = float(self.active_layout.sprint_distance)
         self.reset_state()
 
+    def _load_desktop_image(self) -> None:
+        self._desktop_img = None
+        self._desktop_msg = DESKTOP_HELP
+        name = self.active_layout.desktop_image_path if self.active_layout else None
+        if not name:
+            return
+        path = Path(name)
+        if not path.is_absolute():
+            path = Path(IMAGES_FOLDER) / path
+        try:
+            with Image.open(path) as raw:
+                self._desktop_img = raw.convert("RGB")
+        except Exception:
+            logger.warning("Could not load desktop image %s", path, exc_info=True)
+            self._desktop_msg = (
+                f"Desktop image '{path.name}' was not found or is unreadable.\n"
+                + DESKTOP_HELP
+            )
+
+    def _apply_background(self) -> None:
+        for art in (self._bg_artist, self._bg_hint):
+            if art is not None and art.axes is not None:
+                art.remove()
+        self._bg_artist = self._bg_hint = None
+
+        w, h = self.img_width, self.img_height
+        if not self.desktop_view:
+            if self._device_img:
+                self._bg_artist = self.ax.imshow(
+                    self._device_img, aspect="equal", zorder=0
+                )
+        elif self._desktop_img is not None:
+            # Same stretch the engine applies (zone / layout size * window size).
+            self._bg_artist = self.ax.imshow(
+                self._desktop_img,
+                aspect="equal",
+                extent=(-0.5, w - 0.5, h - 0.5, -0.5),
+                zorder=0,
+            )
+        else:
+            self._bg_artist = self.ax.add_patch(
+                Rectangle(
+                    (-0.5, -0.5), w, h, fc=(0.17, 0.17, 0.17), ec="none", zorder=0
+                )
+            )
+            self._bg_hint = self.ax.text(
+                w / 2,
+                h / 2,
+                self._desktop_msg,
+                color="white",
+                ha="center",
+                va="center",
+                wrap=True,
+                zorder=7,
+            )
+        self.ax.set_xlim(-0.5, w - 0.5)
+        self.ax.set_ylim(h - 0.5, -0.5)
+        self.bg_cache = None  # rebuilt by _on_draw
+        self.captured = False
+
+    def _background_status(self) -> str:
+        if not self.desktop_view:
+            return f"OVERLAYS: {'VISIBLE' if self.show_overlays else 'HIDDEN'}"
+        if self._desktop_img is None:
+            return "DESKTOP VIEW: no desktop image"
+        dw, dh = self._desktop_img.size
+        text = (
+            f"DESKTOP VIEW: {dw}x{dh} stretched to {self.img_width}x{self.img_height}"
+        )
+        if (
+            dh
+            and self.img_height
+            and abs((dw / dh) / (self.img_width / self.img_height) - 1) > 0.05
+        ):
+            text += " (aspect ratio differs, overlap is approximate)"
+        return text
+
+    def set_desktop_view(self, enabled: bool) -> bool:
+        """View-only switch (never marks the layout dirty). False = refused."""
+        if self.is_fatal_state or self.state is not PlotterState.IDLE:
+            return False
+        self.desktop_view = enabled
+        self._apply_background()
+        self.update_title(self._background_status(), True)
+        self.canvas.draw_idle()
+        return True
+
+    def refresh_desktop_image(self) -> None:
+        """Re-reads the layout row after the desktop image changed."""
+        if self.is_fatal_state or self.active_layout is None:
+            return
+        refreshed = store.layouts.get(self.active_layout.id)
+        if refreshed is not None:
+            self.active_layout = refreshed
+        self._load_desktop_image()
+        self._apply_background()
+        self.update_title(self._background_status(), True)
+        self.canvas.draw_idle()
+
     def toggle_visibility(self):
         if self.is_fatal_state:
             return
@@ -1870,9 +1982,9 @@ class LayoutsPlotterWidget(QWidget):
 
             # Convert pixels to points (72 points per inch / figure DPI)
             px_to_pt = 72.0 / self.fig.dpi
-            return max(5, int(round(rendered_img_height_px * px_to_pt * 0.02)))
+            return max(5, int(round(rendered_img_height_px * px_to_pt * 0.03)))
 
-        return max(5, int(round(self.fig.get_size_inches()[1] * 72 * 0.02)))
+        return max(5, int(round(self.fig.get_size_inches()[1] * 72 * 0.03)))
 
     def _create_label(
         self,
@@ -2540,15 +2652,22 @@ class LayoutsPlotterWidget(QWidget):
                 return False
             r = max(int(r), DEFAULT_MIN_CIRCLE_R)
             if scancode == MOUSE_WHEEL_SIMULATOR_CODE:
-                max_r = int(
-                    round(
-                        DEFAULT_SPEC_MAX_RATIO
-                        * ((self.img_width + self.img_height) / 2)
-                    )
+                max_r = max(
+                    DEFAULT_MIN_CIRCLE_R,
+                    int(
+                        round(
+                            DEFAULT_SPEC_MAX_RATIO
+                            * ((self.img_width + self.img_height) / 2)
+                        )
+                    ),
                 )
-                r = clamp(max_r, DEFAULT_MIN_CIRCLE_R, r)
+                r = clamp(r, DEFAULT_MIN_CIRCLE_R, max_r)
             elif scancode == SPRINT_DISTANCE_CODE and self.saved_mouse_wheel:
-                r = clamp(r, DEFAULT_MIN_CIRCLE_R, int(self.mouse_wheel_radius))
+                r = clamp(
+                    r,
+                    DEFAULT_MIN_CIRCLE_R,
+                    max(DEFAULT_MIN_CIRCLE_R, int(self.mouse_wheel_radius)),
+                )
         elif self.mode == RECTANGLE:
             if bb is None:
                 return False
@@ -2742,6 +2861,9 @@ class LayoutsPlotterWidget(QWidget):
                     raise DuplicateNameError("A layout with that name already exists.")
                 layout_fields["name"] = user_name
                 layout_fields["image_path"] = self.active_layout.image_path
+                layout_fields["desktop_image_path"] = (
+                    self.active_layout.desktop_image_path
+                )
                 target_id = None
             else:
                 if user_name != self.active_layout.name:
