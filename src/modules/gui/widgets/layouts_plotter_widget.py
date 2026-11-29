@@ -2430,17 +2430,7 @@ class LayoutsPlotterWidget(QWidget):
             return
 
         if self.state is PlotterState.IDLE:
-            if key == "f1":
-                self.reset_state()
-            elif key == "f2":
-                if not self.shapes:
-                    self.update_title("List empty. Nothing to delete.")
-                    return
-                self.state = PlotterState.CONFIRM_DELETE_ALL
-                self.update_title(
-                    "[DELETE ALL?] Press ENTER to Confirm or Any other key to Cancel."
-                )
-            elif key == "f4":
+            if key == "f4":
                 self.toggle_visibility()
             elif key == "f6":
                 self.start_mode(CIRCLE, 3)
@@ -2452,7 +2442,15 @@ class LayoutsPlotterWidget(QWidget):
             elif key == "f9":
                 self._print_data()
             elif key == "f10":
-                self.desktop_view_toggle_requested.emit()   
+                self.desktop_view_toggle_requested.emit()
+            elif key == "f11":
+                if not self.shapes:
+                    self.update_title("List empty. Nothing to delete.")
+                    return
+                self.state = PlotterState.CONFIRM_DELETE_ALL
+                self.update_title(
+                    "[DELETE ALL?] Press ENTER to Confirm or Any other key to Cancel."
+                ) 
             elif key == "f12":
                 self.save_requested.emit()
             elif key == "delete":
